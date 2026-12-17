@@ -1,0 +1,217 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Sign checker</title>
+<meta name="claude:search" content="A small web tool that tells whether an integer is positive, negative or zero. It shows the x86 inline assembly routine from a C program (testl, js, jz) and highlights, step by step, which instructions run for the number you type. Also called a sign test or sign function demo.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  /* Layout: tool card on the left, annotated assembly listing on the right; stacks on phones. */
+  :root {
+    --bg: #f3f5f7;
+    --surface: #ffffff;
+    --line: #d5dce3;
+    --fg: #17222b;
+    --muted: #5b6b78;
+    --accent: #0b6e8a;
+    --accent-fg: #ffffff;
+    --pos: #1c7a45;
+    --neg: #b3361f;
+    --zero: #7a5c00;
+    --hit: #dff0f5;
+    --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f171d; --surface: #17222b; --line: #2a3a46; --fg: #e6edf2; --muted: #93a5b3;
+      --accent: #4fc0de; --accent-fg: #06222b; --pos: #5fd08d; --neg: #ff8c75; --zero: #e5c050; --hit: #1b3946;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f171d; --surface: #17222b; --line: #2a3a46; --fg: #e6edf2; --muted: #93a5b3;
+    --accent: #4fc0de; --accent-fg: #06222b; --pos: #5fd08d; --neg: #ff8c75; --zero: #e5c050; --hit: #1b3946;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.5;
+    padding-block: 28px 40px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; display: grid; gap: 24px; }
+  header h1 { font-family: var(--font-display); font-size: clamp(1.7rem, 4vw, 2.3rem); margin: 0 0 6px; text-wrap: balance; letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--muted); max-width: 62ch; }
+  .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 20px; align-items: start; }
+  @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 20px; min-width: 0; }
+  h2 { font-family: var(--font-display); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); margin: 0 0 14px; font-weight: 500; }
+  label { display: block; font-weight: 500; margin-bottom: 6px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input[type="text"] {
+    flex: 1 1 140px; min-width: 0; font: 500 1.1rem var(--font-mono); padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg);
+  }
+  input[type="text"]:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button {
+    font: 600 0.95rem var(--font-body); padding: 10px 18px; border: 0; border-radius: 6px; cursor: pointer;
+    background: var(--accent); color: var(--accent-fg);
+  }
+  button:hover { filter: brightness(1.08); }
+  .quick { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .quick button { background: transparent; color: var(--fg); border: 1px solid var(--line); padding: 5px 11px; font: 500 0.85rem var(--font-mono); }
+  .quick button:hover { border-color: var(--accent); filter: none; }
+  .result { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .verdict { font-family: var(--font-display); font-weight: 700; font-size: 1.5rem; margin: 0 0 4px; text-wrap: balance; }
+  .verdict.pos { color: var(--pos); } .verdict.neg { color: var(--neg); } .verdict.zero { color: var(--zero); } .verdict.bad { color: var(--neg); }
+  .sub { color: var(--muted); margin: 0; font-size: 0.9rem; }
+  .regs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+  .reg { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .reg span { display: block; font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  .reg b { font: 500 1rem var(--font-mono); font-variant-numeric: tabular-nums; }
+  .code { overflow-x: auto; font-family: var(--font-mono); font-size: 0.86rem; margin: 0; }
+  .ln { display: grid; grid-template-columns: 26px 1fr; align-items: baseline; padding: 2px 8px 2px 4px; border-radius: 4px; white-space: pre; color: var(--muted); min-width: max-content; }
+  .ln .n { text-align: center; font-size: 0.72rem; font-weight: 500; }
+  .ln.hit { background: var(--hit); color: var(--fg); }
+  .ln.hit .n { color: var(--accent); font-weight: 600; }
+  .ln .lbl { color: var(--accent); }
+  .note { color: var(--muted); font-size: 0.85rem; margin: 14px 0 0; max-width: 70ch; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; font-weight: 500; }
+  details pre { margin: 10px 0 0; overflow-x: auto; font: 0.82rem/1.5 var(--font-mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+  @media (prefers-reduced-motion: no-preference) { .ln { transition: background 0.15s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Sign checker</h1>
+    <p>Type an integer and see whether it is positive, negative or zero. The listing shows which instructions of the <code>check_sign</code> assembly routine run for your number.</p>
+  </header>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="t1">
+      <h2 id="t1">Try a number</h2>
+      <form id="f" autocomplete="off">
+        <label for="num">Enter an integer</label>
+        <div class="row">
+          <input type="text" id="num" inputmode="numeric" value="42" spellcheck="false">
+          <button type="submit" id="go">Check sign</button>
+        </div>
+        <div class="quick" aria-label="Sample values">
+          <button type="button" data-v="7">7</button>
+          <button type="button" data-v="-15">-15</button>
+          <button type="button" data-v="0">0</button>
+          <button type="button" data-v="2147483647">2147483647</button>
+          <button type="button" data-v="-2147483648">-2147483648</button>
+        </div>
+      </form>
+
+      <div class="result" aria-live="polite">
+        <p class="verdict" id="verdict"></p>
+        <p class="sub" id="sub"></p>
+        <div class="regs">
+          <div class="reg"><span>SF (sign)</span><b id="sf">-</b></div>
+          <div class="reg"><span>ZF (zero)</span><b id="zf">-</b></div>
+          <div class="reg"><span>status</span><b id="st">-</b></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="t2">
+      <h2 id="t2">check_sign: x86 inline assembly</h2>
+      <pre class="code" id="listing" aria-label="Assembly listing"></pre>
+      <p class="note">Numbers in the left column give the order in which the instructions run. <code>%1</code> is the input, <code>%0</code> is the returned status.</p>
+    </section>
+  </div>
+
+  <p class="note" style="margin:0">A browser cannot run x86 assembly, so this page follows the same branches in JavaScript: <code>testl</code> sets the sign and zero flags, <code>js</code> jumps on sign, <code>jz</code> jumps on zero. The assembly itself needs a native build with gcc or clang.
+  <details>
+    <summary>C source (main program)</summary>
+<pre>int main(void) {
+    int value = 0;
+    printf("Enter an integer: ");
+    if (scanf("%d", &amp;value) != 1) {
+        printf("Invalid input.\n");
+        return 1;
+    }
+    int result = check_sign(value);
+    if (result > 0)      printf("%d is positive (+ve).\n", value);
+    else if (result < 0) printf("%d is negative (-ve).\n", value);
+    else                 printf("%d is zero.\n", value);
+    return 0;
+}</pre>
+  </details>
+  </p>
+</div>
+
+<script>
+  // Index = position in listing. Label lines (1:, 2:, 3:) carry their instruction.
+  var LINES = [
+    { t: "testl %1, %1" },
+    { t: "js    1f" },
+    { t: "jz    2f" },
+    { t: "movl  $1, %0" },
+    { t: "jmp   3f" },
+    { l: "1:", t: "movl  $-1, %0" },
+    { t: "jmp   3f" },
+    { l: "2:", t: "movl  $0, %0" },
+    { l: "3:", t: "(end of asm block)" }
+  ];
+  var listing = document.getElementById("listing");
+  var inp = document.getElementById("num");
+
+  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+  function render(path) {
+    var order = {};
+    path.forEach(function (i, k) { order[i] = k + 1; });
+    listing.innerHTML = LINES.map(function (ln, i) {
+      var lbl = ln.l ? '<span class="lbl">' + ln.l + "</span> " : "     ";
+      if (!ln.l) lbl = "   ";
+      var n = order[i] ? order[i] : "";
+      return '<div class="ln' + (order[i] ? " hit" : "") + '"><span class="n">' + n + "</span><span>" + lbl + esc(ln.t) + "</span></div>";
+    }).join("");
+  }
+
+  // Mirrors the asm: testl sets SF/ZF, js, jz, then one movl and a jump to the end.
+  function checkSign(num) {
+    var sf = num < 0 ? 1 : 0, zf = num === 0 ? 1 : 0;
+    if (sf) return { status: -1, sf: sf, zf: zf, path: [0, 1, 5, 6, 8] };
+    if (zf) return { status: 0, sf: sf, zf: zf, path: [0, 1, 2, 7, 8] };
+    return { status: 1, sf: sf, zf: zf, path: [0, 1, 2, 3, 4, 8] };
+  }
+
+  function set(id, v) { document.getElementById(id).textContent = v; }
+
+  function run() {
+    var raw = inp.value.trim();
+    var v = document.getElementById("verdict");
+    if (!/^[+-]?\d+$/.test(raw) || Number(raw) > 2147483647 || Number(raw) < -2147483648) {
+      v.className = "verdict bad";
+      v.textContent = "Invalid input.";
+      set("sub", "Enter a whole number between -2147483648 and 2147483647.");
+      set("sf", "-"); set("zf", "-"); set("st", "-");
+      render([]);
+      return;
+    }
+    var n = parseInt(raw, 10);
+    var r = checkSign(n);
+    var word = r.status > 0 ? "positive (+ve)" : r.status < 0 ? "negative (-ve)" : "zero";
+    v.className = "verdict " + (r.status > 0 ? "pos" : r.status < 0 ? "neg" : "zero");
+    v.textContent = n + " is " + word + ".";
+    set("sub", r.path.length - 1 + " instructions executed.");
+    set("sf", r.sf); set("zf", r.zf); set("st", r.status > 0 ? "+1" : String(r.status));
+    render(r.path);
+  }
+
+  document.getElementById("f").addEventListener("submit", function (e) { e.preventDefault(); run(); });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-v]"), function (b) {
+    b.addEventListener("click", function () { inp.value = b.getAttribute("data-v"); run(); });
+  });
+  run();
+</script>
+
+</body></html>
